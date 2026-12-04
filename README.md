@@ -179,7 +179,8 @@ All optional.
 | --- | --- | --- |
 | `sarif-file` | *(none)* | Write the findings as SARIF 2.1.0 to this path. |
 | `upload-sarif` | `false` | If `true`, upload the SARIF to GitHub Code Scanning (a temp file when `sarif-file` is empty). |
-| `github-token` | `${{ github.token }}` | Token for the GitHub API (SARIF upload). |
+| `pr-comment` | `false` | If `true`, on a `pull_request` event, post the scan summary as a comment on the PR, edited in place on each run. |
+| `github-token` | `${{ github.token }}` | Token for the GitHub API (SARIF upload, PR comment). |
 | `badge-file` | *(none)* | Write an SVG badge with the score to this path. Commit it in a later step. |
 | `monitor` | `false` | If `true`, on a push to the default branch, register the lockfiles for continuous monitoring on vuln.mlab.sh (Pro plan). |
 | `monitor-source-token` | *(none)* | Private repository only: a read-only token mlab uses to fetch the lockfiles on each rescan. |
@@ -217,12 +218,13 @@ The scan itself needs only `contents: read`. Each integration adds:
 | --- | --- | --- | --- |
 | Scan and gate | | `contents: read` | `VULN_MLAB_TOKEN` (recommended) |
 | Code Scanning | `upload-sarif` | `security-events: write` | |
+| PR comment | `pr-comment` | `pull-requests: write` | |
 | Badge, committed by the workflow | `badge-file` | `contents: write` | |
 | Monitoring | `monitor` | | `VULN_MLAB_TOKEN` on a Pro plan; a read-only repo token in `monitor-source-token` for a private repo |
 | Attestation | `attestation-predicate` + `actions/attest` | `id-token: write`, `attestations: write` | |
 
 Pull requests from forks get a read-only `GITHUB_TOKEN` and no secrets: the scan
-runs anonymously and a SARIF upload is refused (a warning, not a failure).
+runs anonymously and a SARIF upload or PR comment is refused (a warning, not a failure).
 
 ## Features
 

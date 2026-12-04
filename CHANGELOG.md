@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `pr-comment: true` posts the scan summary on the pull request, as one
+  comment edited on each run (needs `pull-requests: write`).
+
 ### Docs
 
 - README reorganised: gate rules, every input and output, a permissions table,

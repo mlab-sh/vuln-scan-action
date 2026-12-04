@@ -88,8 +88,12 @@ inputs:
       for actions/attest to sign and bind to your artifact and commit.
     required: false
     default: ""
+  pr-comment:
+    description: "If true, on a pull_request event, post the scan summary as a PR comment, edited on each run. Needs `pull-requests: write`."
+    required: false
+    default: "false"
   github-token:
-    description: "Token for the GitHub API (SARIF upload)."
+    description: "Token for the GitHub API (SARIF upload, PR comment)."
     required: false
     default: ${{ github.token }}
 

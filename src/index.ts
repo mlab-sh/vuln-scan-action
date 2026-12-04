@@ -341,6 +341,36 @@ async function uploadSarif(file: string, token: string): Promise<void> {
   core.warning(`SARIF upload refused: HTTP ${resp.status} ${(await resp.text()).slice(0, 300)}.${why}`)
 }
 
+// ── PR comment ───────────────────────────────────────────────────────────────
+
+const PR_MARKER = '<!-- vuln.mlab.sh scan -->'
+
+/** One comment per pull request, edited on each run. Needs `pull-requests: write`; a refusal is a warning. */
+async function commentOnPr(body: string, token: string): Promise<void> {
+  const repo = process.env.GITHUB_REPOSITORY
+  const eventPath = process.env.GITHUB_EVENT_PATH
+  const pr = eventPath && fs.existsSync(eventPath) ? JSON.parse(fs.readFileSync(eventPath, 'utf8')).pull_request?.number : undefined
+  if (!repo || !pr) { core.info('pr-comment: not a pull_request event, skipped.'); return }
+  const api = process.env.GITHUB_API_URL || 'https://api.github.com'
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' }
+  const text = `${PR_MARKER}\n${body}`.slice(0, 65_000)
+  try {
+    // ponytail: first 100 comments only, a busy PR gets a second comment.
+    const list = await fetch(`${api}/repos/${repo}/issues/${pr}/comments?per_page=100`, { headers, signal: AbortSignal.timeout(30_000) })
+    const old = list.ok ? ((await list.json()) as { url: string, body?: string }[]).find(c => c.body?.startsWith(PR_MARKER)) : undefined
+    const resp = await fetch(old ? old.url : `${api}/repos/${repo}/issues/${pr}/comments`, {
+      method: old ? 'PATCH' : 'POST', headers, body: JSON.stringify({ body: text }), signal: AbortSignal.timeout(30_000),
+    })
+    if (resp.ok) { core.info(`Scan ${old ? 'updated on' : 'posted to'} PR #${pr}.`); return }
+    const why = resp.status === 403 || resp.status === 404
+      ? ' Check `permissions: pull-requests: write`; a pull request from a fork gets a read-only token.'
+      : ''
+    core.warning(`PR comment refused: HTTP ${resp.status} ${(await resp.text()).slice(0, 300)}.${why}`)
+  } catch (err) {
+    core.warning(`PR comment failed: ${(err as Error).message}`)
+  }
+}
+
 // ── Run ──────────────────────────────────────────────────────────────────────
 
 function setOutputs(o: Record<string, string | number | boolean>) {
@@ -440,7 +470,9 @@ async function run(): Promise<void> {
     partial: reports.some(r => r.gaps.length),
   })
   writeSummary(session, all, reports, counts, hits)
+  const report = core.summary.stringify()
   await core.summary.write()
+  if (core.getBooleanInput('pr-comment')) await commentOnPr(report, core.getInput('github-token'))
 
   const badgeFile = core.getInput('badge-file')
   if (badgeFile) {
