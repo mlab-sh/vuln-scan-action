@@ -96,6 +96,12 @@ inputs:
     description: "Token for the GitHub API (SARIF upload, PR comment)."
     required: false
     default: ${{ github.token }}
+  telemetry:
+    description: >
+      If 'false', do not send usage stats (runner OS, public or private repo, names of the
+      options turned on) to vuln.mlab.sh. `MLAB_TELEMETRY=0` in the environment does the same.
+    required: false
+    default: "true"
 
 outputs:
   total:

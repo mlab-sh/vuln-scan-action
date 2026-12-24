@@ -487,6 +487,43 @@ export function rawUrl(repo: string, branch: string, repoPath: string): string {
   return `https://raw.githubusercontent.com/${repo}/${encodeURIComponent(branch)}/${p}`
 }
 
+// ── Client identification ────────────────────────────────────────────────────
+// The format is shared by every mlab client: vuln.mlab.sh, docs/client-telemetry.md.
+
+/** Inputs reported in `opts` when set, in the order of action.yml. Joined, they must fit the 160 characters of `opts`. */
+export const REPORTED_OPTIONS = [
+  'fail-on-incomplete', 'soft-fail', 'sarif-file', 'upload-sarif', 'monitor', 'badge-file', 'attestation-predicate', 'pr-comment',
+]
+const OS: Record<string, string> = { darwin: 'darwin', linux: 'linux', win32: 'windows' }
+
+/** True for the `MLAB_TELEMETRY` and `telemetry` values that turn the usage stats off. */
+export function isOff(value: string | undefined): boolean {
+  return /^(0|false|off|no)$/i.test(value?.trim() ?? '')
+}
+
+/** The `X-Mlab-Client` value. An unknown field is left out. */
+export function clientStats(platform: string, repoPrivate: unknown, options: string[]): string {
+  const fields: Record<string, string | undefined> = {
+    v: '1',
+    host: 'github-actions',
+    os: OS[platform],
+    trigger: 'ci',
+    repo: typeof repoPrivate === 'boolean' ? (repoPrivate ? 'private' : 'public') : undefined,
+    opts: options.join(','),
+  }
+  return Object.entries(fields)
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k}=${v!.replace(/[^A-Za-z0-9._/+,-]/g, '-').slice(0, k === 'opts' ? 160 : 64)}`)
+    .join('; ')
+}
+
+/** What identifies the Action to `url`: a User-Agent on mlab hosts, the usage stats on vuln.mlab.sh only. */
+export function clientHeaders(url: string | URL, version: string, stats: string | undefined): Record<string, string> {
+  const host = new URL(url).hostname
+  if (host !== 'mlab.sh' && !host.endsWith('.mlab.sh')) return {}
+  return { 'User-Agent': `mlab-scan-action/${version}`, ...(stats && host === 'vuln.mlab.sh' ? { 'X-Mlab-Client': stats } : {}) }
+}
+
 // ── Refusals ─────────────────────────────────────────────────────────────────
 
 export type RefusalKind = 'cooldown' | 'too-large' | 'auth' | 'unparseable' | 'http'

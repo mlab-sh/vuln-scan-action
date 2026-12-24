@@ -1,9 +1,12 @@
 // node --test test/*.test.ts (Node 24+ runs TypeScript by stripping types)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cveOf, errorFor, evaluateGate, findingsOf, gateRules, isIgnored, locateLine, intelNeeded, intelOf, monitorBranch, parseRule, rawUrl, scoreBadge, scoreFor, vulnPredicate, scoreOf, severityOf, toSarif, KNOWN, THRESHOLDS } from '../src/core.ts'
+import { clientHeaders, clientStats, cveOf, errorFor, evaluateGate, findingsOf, gateRules, isIgnored, isOff, locateLine, intelNeeded, intelOf, monitorBranch, parseRule, rawUrl, scoreBadge, scoreFor, vulnPredicate, scoreOf, severityOf, toSarif, KNOWN, REPORTED_OPTIONS, THRESHOLDS } from '../src/core.ts'
 import type { Finding } from '../src/core.ts'
-import { parseFlatYaml } from '../src/vulnYml.ts'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { loadVulnYml, parseFlatYaml } from '../src/vulnYml.ts'
 
 test('a CVSS vector is scored, not read as "unknown"', () => {
   // The bug this fixes: parseFloat("A:H") on the vector tail gave NaN.
@@ -165,4 +168,42 @@ test('attestation predicate follows in-toto vulns/v0.1', () => {
     annotations: [{ package: 'time@0.1.43', lockfile: 'Cargo.lock', fixed: '0.2.23', kev: true }],
   })
   assert.deepEqual(p.metadata, { scanStartedOn: '1970-01-01T00:00:00.000Z', scanFinishedOn: '1970-01-01T00:00:01.000Z' })
+})
+
+test('usage stats: known fields only, sanitised, within the server limits', () => {
+  assert.equal(clientStats('linux', true, ['monitor', 'pr-comment']), 'v=1; host=github-actions; os=linux; trigger=ci; repo=private; opts=monitor,pr-comment')
+  assert.equal(clientStats('win32', false, []), 'v=1; host=github-actions; os=windows; trigger=ci; repo=public')
+  assert.equal(clientStats('aix', undefined, []), 'v=1; host=github-actions; trigger=ci')
+  // Nothing can add a field, a header line or a character the server drops.
+  assert.ok(clientStats('linux', undefined, ['a; iid=x\r\né']).endsWith('opts=a--iid-x---'))
+  const full = clientStats('linux', true, REPORTED_OPTIONS)
+  assert.ok(full.endsWith(`opts=${REPORTED_OPTIONS.join(',')}`), 'every option fits')
+  assert.ok(full.length <= 512)
+  for (const pair of full.split('; ')) assert.match(pair, /^(opts=[A-Za-z0-9._/+,-]{1,160}|[a-z_]{1,16}=[A-Za-z0-9._/+,-]{1,64})$/)
+})
+
+test('client headers: User-Agent on mlab hosts, stats on vuln.mlab.sh only', () => {
+  const ua = { 'User-Agent': 'mlab-scan-action/1.2.0' }
+  assert.deepEqual(clientHeaders('https://vuln.mlab.sh/api/v2/scan', '1.2.0', 'v=1'), { ...ua, 'X-Mlab-Client': 'v=1' })
+  assert.deepEqual(clientHeaders('https://actors.mlab.sh/api/v1/cves/x/actors', '1.2.0', 'v=1'), ua)
+  for (const url of ['https://api.github.com/x', 'http://localhost:3000/scan', 'https://evilmlab.sh/', 'https://vuln.mlab.sh.example.com/']) {
+    assert.deepEqual(clientHeaders(url, '1.2.0', 'v=1'), {})
+  }
+  // Opted out: the User-Agent stays.
+  assert.deepEqual(clientHeaders('https://vuln.mlab.sh/api/v2/scan', '1.2.0', undefined), ua)
+})
+
+test('opt-out values', () => {
+  for (const v of ['0', 'false', 'OFF', 'No', ' false ']) assert.ok(isOff(v), v)
+  for (const v of [undefined, '', '1', 'true']) assert.ok(!isOff(v), v)
+})
+
+test('telemetry: false in .mlab/vuln.yml turns the usage stats off, nothing else does', () => {
+  const root = mkdtempSync(join(tmpdir(), 'vulnyml-'))
+  assert.equal(loadVulnYml(root).telemetryOff, false)
+  mkdirSync(join(root, '.mlab'))
+  for (const [text, off] of [['telemetry: false # no stats', true], ['telemetry: off', true], ['telemetry: true', false], ['autoScan: false', false]] as const) {
+    writeFileSync(join(root, '.mlab', 'vuln.yml'), text)
+    assert.equal(loadVulnYml(root).telemetryOff, off, text)
+  }
 })

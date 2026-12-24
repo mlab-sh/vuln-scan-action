@@ -27,6 +27,7 @@ side. The Action uploads your lockfile and reports the result.
 - [Permissions](#permissions)
 - [Features](#features): [Code Scanning](#github-code-scanning), [badge](#score-badge), [monitoring](#continuous-monitoring), [attestation](#signed-attestation)
 - [How it works](#how-it-works)
+- [Usage stats](#usage-stats)
 
 ## Quick start
 
@@ -145,9 +146,9 @@ flat `key: value` lines and lists (`- item` or `[a, b]`), with comments.
 - **A typo fails the run** (`Unknown gate rule`) rather than leaving the gate open.
 - **Exploitation data.** `kev`, `epss` and `actor` look each CVE up on the public
   [vuln.mlab.sh CVE API](https://vuln.mlab.sh/api) and actors.mlab.sh, only when
-  a rule needs it: only the CVE id is sent, no quota. A CVE that could not be
-  looked up is reported as a warning and does not match. The job summary then
-  shows KEV, EPSS and actors next to each finding.
+  a rule needs it: only the CVE id is sent (plus the [client headers](#usage-stats)),
+  no quota. A CVE that could not be looked up is reported as a warning and does
+  not match. The job summary then shows KEV, EPSS and actors next to each finding.
 - **Fired rules** are listed in a *Gate* section of the job summary; `warn` rules
   also as warnings in the log.
 
@@ -185,6 +186,7 @@ All optional.
 | `monitor` | `false` | If `true`, on a push to the default branch, register the lockfiles for continuous monitoring on vuln.mlab.sh (Pro plan). |
 | `monitor-source-token` | *(none)* | Private repository only: a read-only token mlab uses to fetch the lockfiles on each rescan. |
 | `attestation-predicate` | *(none)* | Write the scan as an in-toto vulnerability predicate to this path, for `actions/attest`. |
+| `telemetry` | `true` | If `false`, do not send [usage stats](#usage-stats) to vuln.mlab.sh. |
 
 **Auto-detected lockfiles:** `Cargo.lock`, `package-lock.json`,
 `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `composer.lock`,
@@ -303,6 +305,37 @@ result per package. The Action then:
   their exploitation data and the version that fixes them,
 - evaluates the gate rules, sets the outputs, and fails the check if a `block`
   rule fired (unless `soft-fail` or `mode: notify`).
+
+## Usage stats
+
+Requests to mlab hosts carry `User-Agent: mlab-scan-action/<version>`. Requests
+to vuln.mlab.sh (scan, CVE lookups, monitoring) also carry one header that tells
+us how the Action is used:
+
+```
+X-Mlab-Client: v=1; host=github-actions; os=linux; trigger=ci; repo=private; opts=monitor,pr-comment
+```
+
+| Field | Value |
+| --- | --- |
+| `v` | Version of this format. |
+| `host`, `trigger` | Always `github-actions` and `ci`. |
+| `os` | Runner OS: `linux`, `darwin` or `windows`. |
+| `repo` | `public` or `private`, left out when unknown. |
+| `opts` | Names of the options turned on, never their values: `fail-on-incomplete`, `soft-fail`, `sarif-file`, `upload-sarif`, `monitor`, `badge-file`, `attestation-predicate`, `pr-comment`. |
+
+The header holds no repository, organization or user name, and no identifier. It
+is not anonymous: vuln.mlab.sh also logs the caller's IP, and a call made with a
+`token` belongs to your account. It adds no request, and is never sent to GitHub,
+to actors.mlab.sh or to an `api-url` on another host.
+
+To turn it off, set the input `telemetry: false`, `telemetry: false` in
+`.mlab/vuln.yml`, or `MLAB_TELEMETRY: 0` in the `env:` of the workflow, job or
+step. Any one is enough. The `User-Agent` is still sent.
+
+This is separate from what the features you turn on need: a scan uploads the
+lockfile and its file name, and `monitor` registers the repository name and the
+lockfile URL.
 
 ## Notes
 

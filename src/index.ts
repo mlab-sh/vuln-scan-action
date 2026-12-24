@@ -2,9 +2,10 @@ import * as core from '@actions/core'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
+import { version } from '../package.json'
 import {
-  Finding, GateHit, KNOWN, Refusal, ScanRefused, ScanResponse, SEV_RANK, SEVERITIES, Upgrade,
-  errorFor, evaluateGate, findingsOf, gateRules, intelNeeded, intelOf, isIgnored, locateLine, monitorBranch, rawUrl, scoreBadge, scoreFor, toSarif, VULN_PREDICATE_TYPE, vulnPredicate,
+  Finding, GateHit, KNOWN, REPORTED_OPTIONS, Refusal, ScanRefused, ScanResponse, SEV_RANK, SEVERITIES, Upgrade,
+  clientHeaders, clientStats, errorFor, evaluateGate, findingsOf, gateRules, intelNeeded, intelOf, isIgnored, isOff, locateLine, monitorBranch, rawUrl, scoreBadge, scoreFor, toSarif, VULN_PREDICATE_TYPE, vulnPredicate,
 } from './core'
 import { loadVulnYml } from './vulnYml'
 
@@ -38,6 +39,16 @@ function resolveFiles(input: string, workdir: string): string[] {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
+/** The payload of the event that started the workflow, undefined when unreadable. */
+function readEvent(): { repository?: { private?: boolean; default_branch?: string } } | undefined {
+  try { return JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH ?? '', 'utf8')) } catch { return undefined }
+}
+
+/** Usage stats sent to vuln.mlab.sh, undefined when turned off. */
+const stats = isOff(process.env.MLAB_TELEMETRY) || isOff(core.getInput('telemetry')) || loadVulnYml(process.cwd()).telemetryOff
+  ? undefined
+  : clientStats(process.platform, readEvent()?.repository?.private, REPORTED_OPTIONS.filter(o => core.getInput(o) && !isOff(core.getInput(o))))
+
 // ── Talking to the API ───────────────────────────────────────────────────────
 // The server spaces scans by a per-caller cooldown (10 s anonymous, 5 s on a
 // free account, none on a paid plan) and states it in every response, so the
@@ -62,7 +73,7 @@ async function requestScan(s: Session, file: string, rel: string, body: Buffer):
   const url = new URL(s.apiUrl)
   if (hint !== 'auto') url.searchParams.set('format', hint)
   url.searchParams.set('filename', path.basename(file))
-  const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' }
+  const headers: Record<string, string> = { ...clientHeaders(url, version, stats), 'Content-Type': 'application/octet-stream' }
   if (s.token) headers['Authorization'] = `Bearer ${s.token}`
 
   for (let attempt = 1; ; attempt++) {
@@ -174,17 +185,16 @@ function list(items: string[]): string {
 async function monitor(s: Session, files: string[], sourceToken: string): Promise<void> {
   if (!s.token) { core.warning('monitor: needs the `token` input (a vuln.mlab.sh account on a Pro plan), skipped.'); return }
   const repo = process.env.GITHUB_REPOSITORY
-  let event: Parameters<typeof monitorBranch>[1]
-  try { event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH ?? '', 'utf8')) } catch { event = undefined }
+  const event = readEvent()
   const { branch, skip } = monitorBranch(process.env, event)
   if (!repo || !branch) { core.info(`monitor: skipped, ${skip ?? 'GITHUB_REPOSITORY is unset'}.`); return }
-  if ((event as { repository?: { private?: boolean } })?.repository?.private && !sourceToken) {
+  if (event?.repository?.private && !sourceToken) {
     core.warning('monitor: the repository is private, so mlab cannot fetch its lockfiles. Set `monitor-source-token` (a read-only token for this repo), skipped.')
     return
   }
 
   const api = new URL('/api/v1/sbom', s.apiUrl).toString()
-  const headers = { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json' }
+  const headers = { ...clientHeaders(api, version, stats), Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json' }
   const call = async (method: string, url: string, body?: object) => {
     const resp = await fetch(url, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30_000) })
     const json = (await resp.json().catch(() => ({}))) as { message?: string; error?: string; projects?: Array<{ id: string; source_url: string }> }
@@ -216,14 +226,14 @@ async function monitor(s: Session, files: string[], sourceToken: string): Promis
 }
 
 // ── Exploitation intel ───────────────────────────────────────────────────────
-// Public, unauthenticated, no scan quota; only a CVE id is sent. A lookup that
-// fails leaves the finding without intel: it is reported, never a crash.
+// Public, unauthenticated, no scan quota; only a CVE id is sent, plus the client
+// headers. A lookup that fails leaves the finding without intel: it is reported, never a crash.
 
 const ACTORS_ORIGIN = 'https://actors.mlab.sh'
 
 async function getJson(url: string): Promise<unknown> {
   try {
-    const resp = await fetch(url, { signal: AbortSignal.timeout(15_000) })
+    const resp = await fetch(url, { headers: clientHeaders(url, version, stats), signal: AbortSignal.timeout(15_000) })
     return resp.ok ? await resp.json() : undefined
   } catch {
     return undefined

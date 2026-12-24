@@ -7,6 +7,7 @@ import * as path from 'node:path'
 //   ignoreVulns: [...]  advisory ids (CVE, GHSA, ...) accepted as known risk
 //   block: [...]        gate rules that fail the check (see core.ts parseRule)
 //   warn: [...]         gate rules that only report
+//   telemetry: false    no usage stats, like the `telemetry` input (true does not turn them back on)
 //   mode: notify        never fail the check (gate is the default)
 // Other keys are editor settings and are ignored here.
 //
@@ -22,6 +23,7 @@ export interface VulnYml {
   block?: string[]
   warn?: string[]
   notify: boolean
+  telemetryOff: boolean
 }
 
 export function loadVulnYml(root: string): VulnYml {
@@ -29,7 +31,7 @@ export function loadVulnYml(root: string): VulnYml {
   try {
     text = fs.readFileSync(path.join(root, '.mlab', 'vuln.yml'), 'utf8')
   } catch {
-    return { disable: false, ignoreVulns: [], notify: false }
+    return { disable: false, ignoreVulns: [], notify: false, telemetryOff: false }
   }
   const raw = parseFlatYaml(text)
   return {
@@ -38,6 +40,7 @@ export function loadVulnYml(root: string): VulnYml {
     block: listOf(raw.block),
     warn: listOf(raw.warn),
     notify: String(raw.mode ?? '').toLowerCase() === 'notify',
+    telemetryOff: raw.telemetry === false,
   }
 }
 

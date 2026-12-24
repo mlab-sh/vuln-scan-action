@@ -6,6 +6,11 @@
 
 - `pr-comment: true` posts the scan summary on the pull request, as one
   comment edited on each run (needs `pull-requests: write`).
+- Requests to mlab hosts identify the Action: `User-Agent: mlab-scan-action/<version>`.
+- **Usage stats**, on by default: requests to vuln.mlab.sh carry an
+  `X-Mlab-Client` header with the runner OS, `public` or `private` repository,
+  and the names of the options turned on. No name, no identifier. Turn it off
+  with `telemetry: false` (input or `.mlab/vuln.yml`) or `MLAB_TELEMETRY=0`.
 
 ### Docs
 
