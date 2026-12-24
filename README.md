@@ -348,7 +348,7 @@ lockfile URL.
   the other lockfiles are scanned and reported.
 - Between lockfiles the Action waits out the cooldown the server announces, and
   on a 429 waits and retries; network errors and 5xx are retried with backoff.
-- Pin `@v1` to follow compatible releases, or a tag (`@v1.2.0`) or a commit SHA
+- Pin `@v1` to follow compatible releases, or a tag (`@v1.3.0`) or a commit SHA
   to freeze. See the [changelog](CHANGELOG.md).
 
 ## Development
